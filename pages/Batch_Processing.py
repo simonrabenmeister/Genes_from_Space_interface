@@ -7,14 +7,15 @@ import csv
 import pandas as pd
 import streamlit as st
 from bulk_functions import (
-    parse_rows,
+    parse_rows, load_package, normalise_table, autofill_occurrence_files, build_input_zip, points_label,
     submit_spec, check_status, is_terminal, find_output,
-    TERMINAL_FAIL,
+    TERMINAL_FAIL, SOURCE_LABEL,
     COL_TITLE, COL_SPECIES, COL_COUNTRIES, COL_BBOX, COL_BUFFER, COL_DISTANCE,
-    COL_END, COL_START, COL_YEARS, COL_LC, COL_DENSITY, COL_NENC,
+    COL_END, COL_START, COL_YEARS, COL_LC, COL_DENSITY, COL_NENC, COL_OCC_FILE, COL_USE_GBIF,
 )
 from functions import BiaBError, _show_biab_error, read_occurrence_file
 from logging_config import get_logger
+from occurrences import describe_dropped
 
 logger = get_logger(__name__)
 
@@ -46,7 +47,7 @@ if "biab_dir" not in st.session_state:
 
 DEFAULT_COLUMNS = [
     COL_TITLE, COL_SPECIES, COL_COUNTRIES, COL_BBOX, COL_BUFFER, COL_DISTANCE,
-    COL_END, COL_START, COL_YEARS, COL_LC, COL_DENSITY, COL_NENC,
+    COL_END, COL_START, COL_YEARS, COL_LC, COL_DENSITY, COL_NENC, COL_OCC_FILE, COL_USE_GBIF,
 ]
 
 if "table" not in st.session_state:
@@ -55,6 +56,10 @@ if "batch_jobs" not in st.session_state:
     st.session_state.batch_jobs = []
 if "batch_all_done" not in st.session_state:
     st.session_state.batch_all_done = False
+# Occurrence package state; table_version changes the editor key so edits never leak across uploads.
+for _key, _default in (("pkg_files", {}), ("pkg_raw", {}), ("pkg_dropped", {}), ("pkg_notes", []),
+                       ("loaded_id", None), ("table_version", 0)):
+    st.session_state.setdefault(_key, _default)
 
 # Initialize language if not already set (prevents AttributeError on direct navigation)
 if "lan" not in st.session_state:
@@ -173,26 +178,63 @@ def _build_batch_zip(jobs):
     return buf.getvalue()
 
 
+def _batch_guide():
+    """The ZIP-package guide, read from the README (between its batch-guide markers) so the text lives in one place."""
+    try:
+        with open("README.md", encoding="utf-8") as fh:
+            text = fh.read()
+        return text.split("<!-- batch-guide:start -->", 1)[1].split("<!-- batch-guide:end -->", 1)[0].strip()
+    except (OSError, ValueError, IndexError):
+        return None
+
+
 # ---------------------------------------------------------------
 # Input table
 # ---------------------------------------------------------------
 
 st.markdown("### Batch Processing of Runs")
 st.markdown(
-    "Upload a CSV (or edit the table) with one row per run. Each row is submitted to the "
-    "combined pipeline: **GBIF_LC** for land cover, or **GBIF_GFW** when *Landcover classes* is `TC`."
+    "Upload a CSV (or edit the table) with one row per run, or a ZIP package holding that CSV plus CSV files with "
+    "your own occurrence points. Each row is submitted to the combined pipeline: **GBIF_LC** for land cover, or "
+    "**GBIF_GFW** when *Landcover classes* is `TC`. Rows with an *Occurrence file* use **GBIF_CSV_LC/GFW** "
+    "(GBIF + your points) or, with *Use GBIF data* = `no`, **CSV_LC/GFW** (your points only)."
 )
 
-uploaded = st.file_uploader("Upload CSV", type=["csv", "tsv"], key="file_uploader")
-if uploaded:
+uploaded = st.file_uploader("Upload a CSV or a ZIP package", type=["csv", "tsv", "zip"], key="file_uploader")
+if uploaded and st.session_state.loaded_id != uploaded.file_id:
     try:
-        st.session_state.table = read_occurrence_file(uploaded)
+        if uploaded.name.lower().endswith(".zip"):
+            pkg = load_package(uploaded.getvalue())
+            table = autofill_occurrence_files(pkg.table, pkg.files)
+            loaded = dict(pkg_files=pkg.files, pkg_raw=pkg.raw, pkg_dropped=pkg.dropped, pkg_notes=pkg.notes)
+        else:
+            table = normalise_table(read_occurrence_file(uploaded))
+            loaded = dict(pkg_files={}, pkg_raw={}, pkg_dropped={}, pkg_notes=[])
     except pd.errors.EmptyDataError:
         st.warning("Uploaded CSV is empty or has no columns.")
     except Exception as e:
-        st.error(f"Error reading CSV: {e}")
+        st.error(f"Error reading the upload: {e}")
+    else:
+        st.session_state.update(
+            table=table, loaded_id=uploaded.file_id, table_version=st.session_state.table_version + 1, **loaded
+        )
+for note in st.session_state.pkg_notes:
+    st.warning(note)
 
-edited = st.data_editor(st.session_state.table, num_rows="dynamic", key="editable_table")
+if os.path.exists("batch_example.zip"):
+    with open("batch_example.zip", "rb") as fh:
+        st.download_button("Download example package", fh.read(), file_name="batch_example.zip",
+                           mime="application/zip", key="dl_example_zip")
+
+edited = st.data_editor(
+    st.session_state.table, num_rows="dynamic", key=f"editable_table_{st.session_state.table_version}",
+    column_config={
+        COL_OCC_FILE: st.column_config.TextColumn(
+            help="File name(s) from the ZIP package, comma-separated. Leave blank to use GBIF only."),
+        COL_USE_GBIF: st.column_config.TextColumn(
+            help="yes (default): add the custom points to the GBIF data. no: use only the custom points."),
+    },
+)
 
 st.download_button(
     "Download Input File",
@@ -201,23 +243,42 @@ st.download_button(
     mime="text/csv",
     key="dl_input_csv",
 )
+if st.session_state.pkg_raw:
+    st.download_button(
+        "Download Input Package (zip)",
+        build_input_zip(edited, st.session_state.pkg_raw),
+        file_name="genes_from_space_input.zip",
+        mime="application/zip",
+        key="dl_input_zip",
+    )
 
 with st.expander("Column Descriptions"):
     st.markdown("""
     - **Title of the run**: A descriptive title (defaults to the species name if blank).
     - **Species**: The species name as listed in the GBIF database.
-    - **Countries list**: Comma-separated list of countries. Provide this *or* a Bounding box.
+    - **Countries list**: Comma-separated list of countries. Provide this *or* a Bounding box (not needed for custom-only rows).
     - **Bounding box**: `minLon,minLat,maxLon,maxLat` (optional alternative to countries).
     - **Size of buffer**: Buffer radius around observations, in km.
     - **Distance between populations**: Clustering distance between populations, in km.
-    - **End year / Start year**: Year range considered by the GBIF query.
+    - **End year / Start year**: Year range considered by the GBIF query and applied to custom points (optional for custom-only rows).
     - **Years of interest**: Comma-separated years for habitat calculation (land cover only).
     - **Landcover classes**: Comma-separated ESA class codes, or `TC` for Global Forest Watch tree cover.
     - **Population density**: Population density used in the calculations.
     - **Ne:Nc ratio estimate**: Effective-to-census size ratio (default 0.1 if unknown).
+    - **Occurrence file**: Optional. One or more file names (comma-separated, quoted in the CSV) from the ZIP package with your own
+      occurrence points. Files need `decimallatitude`, `decimallongitude` and a `year` (or `eventdate`) column; a `species` column
+      lets several species share one file.
+    - **Use GBIF data**: `yes` (default) adds the custom points to the GBIF data for that species (run using the supplied parameters); `no` uses only the custom points.
     """)
 
-specs, errors = parse_rows(edited)
+with st.expander("ZIP package guide (custom occurrence data)"):
+    guide = _batch_guide()
+    if guide:
+        st.markdown(guide)
+    else:
+        st.info("The guide could not be loaded; see the 'Batch processing with custom occurrence data' section of the README.")
+
+specs, errors = parse_rows(edited, st.session_state.pkg_files)
 
 if errors:
     st.warning("Some rows have problems and will be skipped:")
@@ -225,6 +286,44 @@ if errors:
         st.markdown(f"- Row {i}: {msg}")
 
 st.caption(f"{len(specs)} valid row(s) ready to run.")
+
+if st.session_state.pkg_files:
+    used_by = {}
+    for i, spec in specs:
+        for name in spec["occ_files"]:
+            used_by.setdefault(name, []).append(str(i))
+    with st.expander(f"Occurrence files in the package ({len(st.session_state.pkg_files)})"):
+        st.dataframe(
+            pd.DataFrame([
+                {
+                    "File": name,
+                    "Points": len(df),
+                    "Dropped on load": describe_dropped(st.session_state.pkg_dropped.get(name, {})) or "-",
+                    "Years": f"{df.year.min()}–{df.year.max()}" if len(df) else "-",
+                    "Species": ", ".join(sorted(df["species"].dropna().astype(str).unique())[:5])
+                    if "species" in df.columns else "(whole file)",
+                    "Used by rows": ", ".join(used_by.get(name, [])) or "-",
+                }
+                for name, df in st.session_state.pkg_files.items()
+            ]),
+            hide_index=True,
+        )
+    custom_rows = [(i, spec) for i, spec in specs if spec["occ_files"]]
+    if custom_rows:
+        with st.expander("Custom points per row", expanded=True):
+            st.dataframe(
+                pd.DataFrame([
+                    {
+                        "Row": i, "Species": spec["species"], "Source": SOURCE_LABEL[spec["mode"]],
+                        "Files": ", ".join(spec["occ_files"]),
+                        "Points used": 0 if spec["points"] is None else len(spec["points"]),
+                        "Dropped": describe_dropped(spec["dropped"]) or "-",
+                        "Notes": "; ".join(spec["notes"]) or "-",
+                    }
+                    for i, spec in custom_rows
+                ]),
+                hide_index=True,
+            )
 
 
 # ---------------------------------------------------------------
@@ -239,7 +338,8 @@ if col_run.button("Run all", disabled=not specs):
     for i, spec in specs:
         job = {
             "Row": i, "Title": spec["title"], "Species": spec["species"],
-            "Pipeline": spec["pipeline"], "Status": "running", "Detail": "",
+            "Pipeline": spec["pipeline"], "Source": SOURCE_LABEL[spec["mode"]],
+            "Custom points": points_label(spec), "Status": "running", "Detail": "",
             "runId": None, "Ne>500": None, "PM": None, "Plot": None,
         }
         try:
@@ -291,7 +391,7 @@ def batch_monitor():
 
     done = sum(1 for j in jobs if is_terminal(j["Status"]))
     st.progress(done / len(jobs), text=f"{done}/{len(jobs)} complete")
-    display_cols = ["Row", "Title", "Species", "Pipeline", "Status", "Detail", "Ne>500", "PM"]
+    display_cols = ["Row", "Title", "Species", "Pipeline", "Source", "Custom points", "Status", "Detail", "Ne>500", "PM"]
     st.dataframe(pd.DataFrame(jobs, columns=display_cols), use_container_width=True)
 
     # Fire one app-level rerun when everything finishes, so the Downloads section renders.

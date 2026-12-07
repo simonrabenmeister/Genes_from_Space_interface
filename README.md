@@ -997,11 +997,37 @@ Hay una publicación sobre el concepto y los flujos de trabajo [aquí](https://d
 - **functions.py**: This file contains all custom functions used in Input_form.py or Output_display.py. This includes e.g., API call functions from Bon in a Box or interactive Map functions
 - **points_example.csv**: This is an example csv file with correct formatting for the function to upload custom point observations
 - **polygon_example.geojson**: This is an example GeoJSON file to demonstrate the required formatting for polygon data that can be uploaded in the Input_form.py file.
+- **/pages/Batch_Processing.py**, **bulk_functions.py**, **occurrences.py**: The (hidden) batch page and its helpers. `occurrences.py` holds the custom-occurrence logic (reading, cleaning, per-row selection, staging for Bon in a Box); see [Batch processing](#batch-processing-with-custom-occurrence-data) below.
+- **batch_example.zip**: An example package for the batch page (batch table plus custom occurrence files).
+- **/tests**: pytest tests for the batch helpers; run `python -m pytest tests` from the repository root.
 - **text.csv**: This file contains all the Text displayed in Input_form.py and Output_display.py. It also contains the translations into other languages, which makes language selection possible
 - **/images**: This folder contains all the images displayed in the different Interface pages.
 #### Additional Files
 - **environment.yml**: This file contains the specifications for the conda environment used to run the Streamlit application. It ensures that all necessary dependencies and packages are installed for the tool to function correctly.
 - **directories.txt**: This file lists the directory structure of the project, providing an overview of the organization of files and folders within the repository. 
+
+#### Batch processing with custom occurrence data
+The hidden `/Batch_Processing` page runs many species at once. Upload either a CSV (one row per species that you want to run) or a ZIP package with that same CSV plus CSV files with your own occurrence points; `batch_example.zip` shows every case.
+
+<!-- The text between the two batch-guide markers below is shown on the Batch Processing page; keep the markers. -->
+<!-- batch-guide:start -->
+- The batch table inside the ZIP is detected via its columns (`Size of buffer` and `Distance between populations` specifically); every other `.csv`/`.tsv`/`.txt` file will be considered an occurrence file. Sub-folders are fine; file names must not contain commas.
+  - All species intended to be run must be included in the batch table CSV. If a species is included in custom point files but NOT included in the principal batch table CSV, then it will NOT be run (e.g., in the example zip provided, the species `Alouatta palliata` in the `mexico_multi_species.csv` custom points file; as it is not included in `genes_from_space_input.csv` it will not be run).
+- Two optional batch-table columns control the custom point handling:
+  - **Occurrence file**: one or more names of files included within the ZIP (comma-separated strings, quoted in the CSV). Leaving this value blank directs the tool to use GBIF data only for that species. If you leave `Occurrence file` blank, the tool will fill it with correct file name(s) if a file's `species` column (or its file name) matches a row's species.
+  - **Use GBIF data**: `yes` (default) merges the points with the GBIF data so that both sources are used in subsequent analyses; `no` uses only the custom points provided.
+- Occurrence files need `decimallatitude`, `decimallongitude` (both in WGS84) and a `year` column (or a date column such as `eventdate`, from which the year is taken). Common aliases (`lat`, `lon`, `latitude`, ...), decimal commas and `;` delimiters are accepted. An optional `species` column lets several species share one file (matched on genus + epithet, ignoring case, underscores and authorship); without a `species` column the whole file belongs to the rows that reference/match it.
+- For each row, only points inside `Start year`/`End year` (when given) are kept; invalid coordinates or years and duplicate coordinates are dropped, and the page shows what was used and dropped. `Countries list`/`Bounding box` only scope the GBIF query: custom points are not filtered by them, and custom-only rows need neither years nor location (normally used in the GBIF query).
+
+<!-- batch-guide:end -->
+
+| Occurrence file | Use GBIF data | Pipeline (land cover / tree cover `TC`) |
+|---|---|---|
+| blank | – | `GBIF_LC` / `GBIF_GFW` |
+| set | yes or blank | `GBIF_CSV_LC` / `GBIF_CSV_GFW` |
+| set | no | `CSV_LC` / `CSV_GFW` |
+
+The points of each row are staged as `userdata/interface_occurrences/<content hash>.tsv` in the Bon in a Box repository. The name changes whenever the points change, which is what keeps Bon in a Box's run cache valid (it hashes the path, not the content); the folder is git-ignored and safe to clear. GBIF + custom runs need the `GBIF_CSV_*` pipelines and the `merge_obs` script on the Bon in a Box server.
 
 ### Bon in a Box Pipelines
 This section documents all Subfolders of the folder bon-in-a-box-pipelines/pipelines/GenesFromSpace of the Bon in a Box Tool (https://github.com/GEO-BON/bon-in-a-box-pipelines/tree/genes-from-space--update)
@@ -1015,4 +1041,5 @@ The normal _obs.json version the observation data input is a directory to a file
 #### ToolComponents/Interface
 -This Folder contains Pipelines which are used by the Interface_V2
 -The Pipelines are mostly single scripts contained in a Pipeline framework, since (to the knowledge of the developers) API calls are only possible with pipelines. So for the Tool to be able to run specific parts of the bigger Genes from Space Workflow, each step has to be a pipeline.
+- `GBIF_LC`/`GBIF_GFW` run the whole workflow from GBIF data, `GBIF_CSV_LC`/`GBIF_CSV_GFW` add a table of custom points to the GBIF data (script `merge_obs`), and `CSV_LC`/`CSV_GFW` use only custom points. The batch page chooses among them.
 

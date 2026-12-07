@@ -17,8 +17,6 @@ import tempfile
 import zipfile
 import requests
 import time
-import csv
-import io
 import json
 import altair as alt
 from logging_config import (
@@ -28,6 +26,7 @@ from logging_config import (
     safe_response_preview,
     truncate_text,
 )
+from occurrences import read_occurrence_bytes
 import math
 import pyogrio
 
@@ -45,13 +44,7 @@ def _sid():
 # Define a function to read/parse the input file regardless of format
 def read_occurrence_file(uploaded_file):
     """Read an occurrence table as CSV or TSV, detecting the delimiter from content."""
-    raw = uploaded_file.getvalue().decode("utf-8-sig")
-    try:
-        dialect = csv.Sniffer().sniff(raw[:4096], delimiters=",\t;")
-        sep = dialect.delimiter
-    except csv.Error:
-        sep = ","  # single-column / ambiguous file
-    return pd.read_csv(io.StringIO(raw), sep=sep)
+    return read_occurrence_bytes(uploaded_file.getvalue())
 
 # ============================================================
 # Error Handling
