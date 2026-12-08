@@ -135,13 +135,13 @@ def load_geojson():
         geojson_data = json.load(st.session_state.geojson)
         st.session_state.pop_polygons = geojson_data["pop_polygons"]
         st.session_state.default_nenc = geojson_data["NE"]
-        st.session_state.area_table = pd.DataFrame(geojson_data["area_table"])
-        st.session_state.rel_habitat_change_table  = pd.DataFrame(geojson_data["rel_habitat_change_table"])
-        st.session_state.editable_df = pd.DataFrame(geojson_data["editable_df"])
+        st.session_state.area_table = pd.DataFrame(geojson_data["area_table"]).reset_index(drop=True)
+        st.session_state.rel_habitat_change_table  = pd.DataFrame(geojson_data["rel_habitat_change_table"]).reset_index(drop=True)
+        st.session_state.editable_df = pd.DataFrame(geojson_data["editable_df"]).reset_index(drop=True)
         st.session_state.NC = geojson_data["NC"]
         st.session_state.GAIN = geojson_data["GAIN"]
         st.session_state.LOSS = geojson_data["LOSS"]
-        st.session_state.properties = pd.DataFrame(geojson_data["properties"])
+        st.session_state.properties = pd.DataFrame(geojson_data["properties"]).reset_index(drop=True)
         st.session_state.properties["habitat_area"] = st.session_state.area_table.iloc[:, -1].values
         st.session_state.upload = True
         st.session_state.LC_classnames =geojson_data["LC_class_names"]
@@ -169,7 +169,7 @@ LOSS=st.session_state.LOSS
 properties=st.session_state.properties
 class_names=st.session_state.LC_classnames
 
-if input is not None or st.session_state.polyinfo is not None:
+if st.session_state.upload or st.session_state.polyinfo is not None:
     ##create LC maps
     if NC is not None:
         NCarray, NCbbox = open_tif(NC)
@@ -440,15 +440,15 @@ if input is not None or st.session_state.polyinfo is not None:
                 )
                 properties= st.session_state.properties
                 for i, poly in enumerate(st.session_state.pop_polygons["features"]):
-                    if properties["Population_Density"][i] is None:
+                    if properties["Population_Density"].iloc[i] is None:
                         poly["properties"]["Population_Density"] = None
                     else:
-                        poly["properties"]["Population_Density"] = float(properties["Population_Density"][i])
-                    poly["properties"]["nenc"] = float(properties["nenc"][i])
-                    if properties["pop_size"][i] is not None:
-                        poly["properties"]["pop_size"] = int(properties["pop_size"][i]) if not pd.isna(properties["pop_size"][i]) else None
-                    if properties["effective_size"][i] is not None:
-                        poly["properties"]["effective_size"] = int(properties["effective_size"][i]) if not pd.isna(properties["effective_size"][i]) else None
+                        poly["properties"]["Population_Density"] = float(properties["Population_Density"].iloc[i])
+                    poly["properties"]["nenc"] = float(properties["nenc"].iloc[i])
+                    if properties["pop_size"].iloc[i] is not None:
+                        poly["properties"]["pop_size"] = int(properties["pop_size"].iloc[i]) if not pd.isna(properties["pop_size"].iloc[i]) else None
+                    if properties["effective_size"].iloc[i] is not None:
+                        poly["properties"]["effective_size"] = int(properties["effective_size"].iloc[i]) if not pd.isna(properties["effective_size"].iloc[i]) else None
                     st.session_state.properties = properties
                 adapt_df(editable_df)
 
@@ -470,15 +470,14 @@ if input is not None or st.session_state.polyinfo is not None:
                     if st.form_submit_button("Apply to all populations"):
                         st.session_state.default_dens = default_dens
                         st.session_state.properties = st.session_state.properties.assign(Population_Density=st.session_state.default_dens)
-                        for i in range(0, len(st.session_state.properties)):
-                            st.session_state.properties = st.session_state.properties.assign(
-                                pop_size=np.round(area_table.iloc[:, 1].values * np.array(st.session_state.default_dens))
+                        st.session_state.properties = st.session_state.properties.assign(
+                            pop_size=np.round(area_table.iloc[:, 1].values * np.array(st.session_state.default_dens))
+                        )
+                        st.session_state.properties = st.session_state.properties.assign(
+                            effective_size=np.round(
+                                st.session_state.properties["pop_size"] / area_table.iloc[:, 1] * area_table.iloc[:, -1] * np.array(st.session_state.properties["nenc"])
                             )
-                            st.session_state.properties = st.session_state.properties.assign(
-                                effective_size=np.round(
-                                    st.session_state.properties["pop_size"] / area_table.iloc[:, 1] * area_table.iloc[:, -1] * np.array(st.session_state.properties["nenc"])
-                                )
-                            )
+                        )
                         st.rerun()
 
 
@@ -487,7 +486,7 @@ if input is not None or st.session_state.polyinfo is not None:
                 if st.session_state.properties["pop_size"].notnull().all():
                     NE = area_table.copy()
                     for i in range(0, len(NE)):
-                        ratio = st.session_state.properties["pop_size"][i] / area_table.iloc[int(i), 1] * st.session_state.properties["nenc"][i]
+                        ratio = st.session_state.properties["pop_size"].iloc[i] / area_table.iloc[int(i), 1] * st.session_state.properties["nenc"].iloc[i]
                         NE.iloc[i, 1:] = NE.iloc[int(i), 1:] * ratio
 
                     st.session_state.NE = NE
@@ -528,7 +527,7 @@ if input is not None or st.session_state.polyinfo is not None:
 
                                                 
                                                 
-                        if class_names == "Tree cover":
+                        if "Tree cover" in class_names:
                             pixel_threshold=0.03*0.03*30
                         else:
                             pixel_threshold=0.3*0.3*3
@@ -558,7 +557,7 @@ if input is not None or st.session_state.polyinfo is not None:
 
                         st.markdown("### Estimated GBF genetic diversity indicators")
                         st.markdown("**Ne>500:**   \n   {:.2f}".format(ratio_ne_greater_500))
-                        if class_names == "Tree cover":
+                        if "Tree cover" in class_names:
                             st.markdown(rtext("out_4_tev1"))
                         else:
                             st.markdown(rtext("out_4_tev2"))
@@ -587,12 +586,12 @@ if input is not None or st.session_state.polyinfo is not None:
                     label="Download GeoJSON",
                     data=geojson_data,
                     file_name="data.geojson",
-                    mime="text/csv",
+                    mime="application/geo+json",
                     icon=":material/download:",
                 )
-if input is None or st.session_state.NC is None:
+if st.session_state.NC is None:
     st.markdown("You can upload a previously generated GeoJSON file to reconstruct the results. This file contains all the relevant Data to reconstruct the Output.")
-    input = st.file_uploader("Upload a GeoJSON file", type=["geojson"], key="geojson", on_change=lambda: load_geojson())
+    uploaded_file = st.file_uploader("Upload a GeoJSON file", type=["geojson"], key="geojson", on_change=lambda: load_geojson())
 ## advance functionalities form
 
 #             with st.expander("Advanced functionalities (beta)", expanded=False):
