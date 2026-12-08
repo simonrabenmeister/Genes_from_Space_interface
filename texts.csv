@@ -121,7 +121,7 @@ Los círculos que están geográficamente cerca uno del otro se fusionan en pol�
 2_opt1,Tree Cover (Global Forest Watch),Cobertura arbórea (Global Forest Watch)
 2_opt2,Land Cover (ESA CCI) - manual selection - simplified,Cobertura terrestre (ESA CCI) - selección manual - simplificada
 2_opt3,Land Cover (ESA CCI) - manual selection,Cobertura terrestre (ESA CCI) - selección manual
-2_opt4,"Land Cover (ESA CCI) - assisted selection [RECOMMENDED]",Cobertura terrestre (ESA CCI) - selección asistida [RECOMENDADO]
+2_opt4,"Land Cover (ESA CCI)",Cobertura terrestre (ESA CCI)
 2_plac,Land Cover Type,Tipo de cobertura terrestre
 2_desc,Select Land Cover Type,Selecciona el tipo de cobertura terrestre
 3_exp_ti,**-> Which Land Cover datasets are used?**,**-> ¿Qué conjuntos de datos de cobertura terrestre se utilizan?**
